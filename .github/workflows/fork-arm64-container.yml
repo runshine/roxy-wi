@@ -31,7 +31,24 @@ jobs:
 
       - name: Build ARM64 image
         run: |
-          docker build --file docker/Dockerfile --tag roxy-wi:test \
+          # Galaxy may be unavailable. Reuse the pure-Python collections and
+          # roles from the official image for this same upstream release.
+          python3 - <<'PY'
+          from pathlib import Path
+          source = Path('docker/Dockerfile').read_text()
+          marker = 'FROM python:3.11-slim-bookworm AS wheels'
+          assert source.count(marker) == 1
+          source = source.replace(marker, 'FROM --platform=linux/amd64 ghcr.io/roxy-wi/roxy-wi@sha256:e291326b672a37b94779b58dd4bdd77a63a062e2e7b723f79cf80cda0bd339f7 AS upstream-assets\n\n' + marker)
+          start = source.index('RUN mkdir -p /var/lib/roxy-wi/ansible/inventory')
+          end = source.index('\nUSER roxywi', start)
+          source = source[:start] + '''COPY --from=upstream-assets /usr/share/ansible/collections /usr/share/ansible/collections
+          COPY --from=upstream-assets /usr/share/ansible/roles /usr/share/ansible/roles
+          RUN mkdir -p /var/lib/roxy-wi/ansible/inventory /var/lib/roxy-wi/ansible/roles /var/lib/roxy-wi/ansible/collections /var/log/roxy-wi \\
+              && chown -R roxywi:roxywi /var/lib/roxy-wi /var/log/roxy-wi /var/www/haproxy-wi
+          ''' + source[end:]
+          Path('docker/Dockerfile.arm64').write_text(source)
+          PY
+          docker build --file docker/Dockerfile.arm64 --tag roxy-wi:test \
             --label org.opencontainers.image.source=https://github.com/runshine/roxy-wi \
             --label org.opencontainers.image.revision=f458849dfdcf3f29c5c605ca73b64cc3df0ce403 \
             --label org.opencontainers.image.version=10.1.0-arm64 .
