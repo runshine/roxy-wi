@@ -1,0 +1,57 @@
+name: Fork ARM64 container
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - .github/workflows/fork-arm64-container.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fork-arm64-container-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.repository == 'runshine/roxy-wi'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Check out pinned upstream release
+        uses: actions/checkout@v5
+        with:
+          repository: roxy-wi/roxy-wi
+          ref: f458849dfdcf3f29c5c605ca73b64cc3df0ce403
+
+      - name: Build ARM64 image
+        run: |
+          docker build --file docker/Dockerfile --tag roxy-wi:test \
+            --label org.opencontainers.image.source=https://github.com/runshine/roxy-wi \
+            --label org.opencontainers.image.revision=f458849dfdcf3f29c5c605ca73b64cc3df0ce403 \
+            --label org.opencontainers.image.version=10.1.0-arm64 .
+          test "$(docker image inspect --format '{{.Architecture}}' roxy-wi:test)" = arm64
+
+      - name: Verify startup, role health and dependency recovery
+        run: python3 tests/container_health_smoke.py
+
+      - name: Log in to GHCR
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish versioned image and verify digest
+        env:
+          IMAGE: ghcr.io/runshine/roxy-wi
+        run: |
+          set -euo pipefail
+          docker tag roxy-wi:test "$IMAGE:10.1.0-arm64-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          docker push "$IMAGE:10.1.0-arm64-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          docker buildx imagetools inspect "$IMAGE:10.1.0-arm64-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
